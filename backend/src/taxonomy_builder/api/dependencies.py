@@ -220,11 +220,11 @@ def get_property_service(
     return PropertyService(db, project_service, scheme_service, user_id=current_user.user.id)
 
 
-def get_export_service(db: AsyncSession = Depends(get_db)) -> SKOSExportService:
+def get_export_service() -> SKOSExportService:
     """Dependency that provides a SKOSExportService instance."""
     from taxonomy_builder.services.skos_export_service import SKOSExportService
 
-    return SKOSExportService(db)
+    return SKOSExportService()
 
 
 def get_publishing_service(db: AsyncSession = Depends(get_db)) -> PublishingService:
@@ -248,7 +248,7 @@ def get_publishing_service(db: AsyncSession = Depends(get_db)) -> PublishingServ
         snapshot_service,
         reader_file_service=ReaderFileService(blob_store, cdn_purger),
         blob_store=blob_store,
-        skos_export_service=SKOSExportService(db),
+        skos_export_service=SKOSExportService(),
     )
 
 

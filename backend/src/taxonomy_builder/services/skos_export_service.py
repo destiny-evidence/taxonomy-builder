@@ -7,7 +7,6 @@ from uuid import UUID
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from taxonomy_builder.models.published_version import PublishedVersion
 from taxonomy_builder.schemas.snapshot import (
@@ -61,9 +60,6 @@ def _allow_multiple_predicate_for_property(property_uri: str) -> URIRef:
 
 class SKOSExportService:
     """Service for exporting concept schemes as SKOS RDF."""
-
-    def __init__(self, db: AsyncSession) -> None:
-        self.db = db
 
     @staticmethod
     def _new_graph() -> Graph:

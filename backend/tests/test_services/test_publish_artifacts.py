@@ -101,8 +101,8 @@ def _make_version(*, snapshot=None):
 
 class TestRenderRdfArtifacts:
     @pytest.fixture
-    def service(self, db_session):
-        return SKOSExportService(db_session)
+    def service(self):
+        return SKOSExportService()
 
     def test_returns_three_formats(self, service):
         version = _make_version()
@@ -264,7 +264,7 @@ class TestPublishArtifacts:
             ss,
             reader_file_service=ReaderFileService(blob_store, purger),
             blob_store=blob_store,
-            skos_export_service=SKOSExportService(db_session),
+            skos_export_service=SKOSExportService(),
         )
 
     async def _publish(self, service, project, version_str="1.0"):

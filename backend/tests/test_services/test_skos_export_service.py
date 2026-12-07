@@ -40,9 +40,9 @@ async def scheme(db_session: AsyncSession, project: Project) -> ConceptScheme:
 
 
 @pytest.fixture
-def export_service(db_session: AsyncSession) -> SKOSExportService:
+def export_service() -> SKOSExportService:
     """Create export service instance."""
-    return SKOSExportService(db_session)
+    return SKOSExportService()
 
 
 # Published version export tests

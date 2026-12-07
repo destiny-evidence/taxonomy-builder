@@ -397,7 +397,7 @@ async def publish_seed_projects(session_manager: DatabaseSessionManager) -> None
                 snapshot_svc,
                 reader_file_service=ReaderFileService(blob_store, cdn_purger),
                 blob_store=blob_store,
-                skos_export_service=SKOSExportService(session),
+                skos_export_service=SKOSExportService(),
             )
 
             projects = await project_svc.list_projects()
