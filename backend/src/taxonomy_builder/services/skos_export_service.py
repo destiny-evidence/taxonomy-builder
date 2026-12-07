@@ -7,12 +7,8 @@ from uuid import UUID
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.collection import Collection
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from taxonomy_builder.models.concept import Concept
-from taxonomy_builder.models.concept_scheme import ConceptScheme
 from taxonomy_builder.models.published_version import PublishedVersion
 from taxonomy_builder.schemas.snapshot import (
     SnapshotClass,
@@ -50,18 +46,6 @@ FORMAT_CONFIG: dict[ExportFormat, FormatConfig] = {
 }
 
 
-class SchemeNotFoundError(Exception):
-    """Raised when a concept scheme is not found."""
-
-    def __init__(self, scheme_id: UUID) -> None:
-        self.scheme_id = scheme_id
-        super().__init__(f"Concept scheme with id '{scheme_id}' not found")
-
-
-# Default base URI for schemes without a URI set
-DEFAULT_BASE_URI = "http://example.org/schemes"
-
-
 def _allow_multiple_predicate_for_property(property_uri: str) -> URIRef:
     """Build the allowMultiple predicate in the property's own namespace.
 
@@ -80,30 +64,6 @@ class SKOSExportService:
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
-
-    async def _get_scheme(self, scheme_id: UUID) -> ConceptScheme:
-        """Get a scheme with concepts by ID or raise SchemeNotFoundError."""
-        result = await self.db.execute(
-            select(ConceptScheme)
-            .where(ConceptScheme.id == scheme_id)
-            .options(
-                selectinload(ConceptScheme.concepts).selectinload(Concept.broader),
-                selectinload(ConceptScheme.concepts).selectinload(Concept.narrower),
-                selectinload(ConceptScheme.concepts).selectinload(Concept._related_as_subject),
-                selectinload(ConceptScheme.concepts).selectinload(Concept._related_as_object),
-            )
-            .execution_options(populate_existing=True)
-        )
-        scheme = result.scalar_one_or_none()
-        if scheme is None:
-            raise SchemeNotFoundError(scheme_id)
-        return scheme
-
-    def _get_scheme_uri(self, scheme: ConceptScheme) -> URIRef:
-        """Get the URI for a scheme, generating a default if not set."""
-        if scheme.uri:
-            return URIRef(scheme.uri)
-        return URIRef(f"{DEFAULT_BASE_URI}/{scheme.id}")
 
     @staticmethod
     def _new_graph() -> Graph:
@@ -140,32 +100,6 @@ class SKOSExportService:
             self._add_class_to_graph(g, snapshot_class)
 
         return g
-
-    async def export_scheme(self, scheme_id: UUID, format: str) -> str:
-        """Export a concept scheme as SKOS RDF.
-
-        Args:
-            scheme_id: The ID of the scheme to export
-            format: The RDF format - 'ttl' (Turtle), 'xml' (RDF/XML), or 'json-ld'
-
-        Returns:
-            The serialized RDF as a string
-
-        Raises:
-            SchemeNotFoundError: If the scheme doesn't exist
-        """
-        scheme = await self._get_scheme(scheme_id)
-
-        graph = self._new_graph()
-
-        snapshot_scheme = SnapshotScheme.from_scheme(scheme)
-
-        # Ensure scheme uri
-        snapshot_scheme.uri = self._get_scheme_uri(scheme)
-
-        self._add_scheme_to_graph(graph, snapshot_scheme)
-
-        return graph.serialize(format=format)
 
     async def export_published_version(
         self, published_version: PublishedVersion, format: str

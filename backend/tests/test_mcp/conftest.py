@@ -9,7 +9,6 @@ from taxonomy_builder.services.concept_service import ConceptService
 from taxonomy_builder.services.feedback_service import FeedbackService
 from taxonomy_builder.services.history_service import HistoryService
 from taxonomy_builder.services.project_service import ProjectService
-from taxonomy_builder.services.skos_export_service import SKOSExportService
 
 
 @pytest.fixture
@@ -41,7 +40,3 @@ def feedback_svc(db_session: AsyncSession, test_user: User) -> FeedbackService:
 def history_svc(db_session: AsyncSession) -> HistoryService:
     return HistoryService(db_session)
 
-
-@pytest.fixture
-def export_svc(db_session: AsyncSession) -> SKOSExportService:
-    return SKOSExportService(db_session)

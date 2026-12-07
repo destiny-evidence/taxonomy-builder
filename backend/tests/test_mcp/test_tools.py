@@ -25,7 +25,6 @@ from taxonomy_builder.services.concept_service import ConceptService
 from taxonomy_builder.services.feedback_service import FeedbackService
 from taxonomy_builder.services.history_service import HistoryService
 from taxonomy_builder.services.project_service import ProjectService
-from taxonomy_builder.services.skos_export_service import SKOSExportService
 
 # --- Exploring tools ---
 
@@ -796,22 +795,6 @@ class TestDeleteConcept:
         assert "Aborted" in result
         assert concept.pref_label in result
         assert "Not The Label" in result
-
-
-class TestExportScheme:
-    async def test_basic(
-        self, db_session: AsyncSession, scheme: ConceptScheme,
-        export_svc: SKOSExportService,
-    ):
-        db_session.add(
-            Concept(
-                scheme_id=scheme.id, pref_label="Dogs", identifier="e1"
-            )
-        )
-        await db_session.flush()
-
-        result = await tools.export_scheme(str(scheme.id), svc=export_svc)
-        assert "skos:" in result.lower() or "@prefix" in result.lower()
 
 
 # --- Feedback tools ---
