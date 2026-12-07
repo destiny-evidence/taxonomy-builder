@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import uuid4
 
 import pytest
-from rdflib import Graph
+from rdflib import Graph, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -554,6 +554,7 @@ def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
                 id=scheme.id,
                 title=scheme.title,
                 description=scheme.description,
+                scope_note=scheme.scope_note,
                 uri=scheme.uri,
                 concepts=[
                     SnapshotConcept(
@@ -562,7 +563,8 @@ def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
                         identifier="animals",
                         uri=f"{scheme.uri}/animals",
                         definition="Living organisms",
-                        alt_labels=["Fauna"],
+                        scope_note="Use for general animal topics",
+                        alt_labels=["Fauna", "Beasts"],
                     ),
                     SnapshotConcept(
                         id=mammal_id,
@@ -678,10 +680,36 @@ async def test_export_published_version_basic(
     broader = g.value(mammals_uri, SKOS.broader)
     assert "animals" in str(broader)
 
-    # Animals should have alt label
+    # Animals should have narrower -> Mammals
     animals_uri = next(u for u in concepts if "animals" in str(u))
-    alt_labels = [str(label) for label in g.objects(animals_uri, SKOS.altLabel)]
-    assert alt_labels == ["Fauna"]
+    assert list(g.objects(animals_uri, SKOS.narrower)) == [mammals_uri]
+
+    # Alt labels stay on the concept that has them
+    alt_labels = {str(label) for label in g.objects(animals_uri, SKOS.altLabel)}
+    assert alt_labels == {"Fauna", "Beasts"}
+    assert list(g.objects(mammals_uri, SKOS.altLabel)) == []
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_notes_and_in_scheme(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that scheme and concept notes are exported and every concept is in its scheme."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph()
+    g.parse(data=result, format="turtle")
+
+    scheme_uri = next(g.subjects(RDF.type, SKOS.ConceptScheme))
+    assert str(g.value(scheme_uri, DCTERMS.description)) == "A test taxonomy"
+    assert str(g.value(scheme_uri, SKOS.scopeNote)) == "Use for test concepts only"
+
+    concepts = list(g.subjects(RDF.type, SKOS.Concept))
+    animals_uri = next(u for u in concepts if "animals" in str(u))
+    assert str(g.value(animals_uri, SKOS.definition)) == "Living organisms"
+    assert str(g.value(animals_uri, SKOS.scopeNote)) == "Use for general animal topics"
+    assert all(g.value(c, SKOS.inScheme) == scheme_uri for c in concepts)
 
 
 @pytest.mark.asyncio
@@ -761,6 +789,67 @@ async def test_export_published_version_multiple_schemes(
     # Should have two concepts total
     concepts = list(g.subjects(RDF.type, SKOS.Concept))
     assert len(concepts) == 3
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_polyhierarchy(
+    export_service: SKOSExportService,
+    snapshot: SnapshotVocabulary,
+) -> None:
+    """Test that a concept with two broader concepts links to both and is not a top concept."""
+    scheme = snapshot.concept_schemes[0]
+    _, mammals = scheme.concepts
+    pets = SnapshotConcept(
+        id=uuid4(), pref_label="Pets", identifier="pets", uri=f"{scheme.uri}/pets"
+    )
+    dogs = SnapshotConcept(
+        id=uuid4(),
+        pref_label="Dogs",
+        identifier="dogs",
+        uri=f"{scheme.uri}/dogs",
+        broader_ids=[mammals.id, pets.id],
+    )
+    scheme.concepts += [pets, dogs]
+    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(published, "turtle")
+
+    g = Graph()
+    g.parse(data=result, format="turtle")
+
+    dogs_uri, pets_uri = URIRef(dogs.uri), URIRef(pets.uri)
+    assert set(g.objects(dogs_uri, SKOS.broader)) == {URIRef(mammals.uri), pets_uri}
+    assert (pets_uri, SKOS.narrower, dogs_uri) in g
+    assert dogs_uri not in set(g.objects(URIRef(scheme.uri), SKOS.hasTopConcept))
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_related(
+    export_service: SKOSExportService,
+    snapshot: SnapshotVocabulary,
+) -> None:
+    """Test that each related_ids entry is exported as skos:related."""
+    scheme = snapshot.concept_schemes[0]
+    animals, _ = scheme.concepts
+    plants = SnapshotConcept(
+        id=uuid4(),
+        pref_label="Plants",
+        identifier="plants",
+        uri=f"{scheme.uri}/plants",
+        related_ids=[animals.id],
+    )
+    animals.related_ids = [plants.id]
+    scheme.concepts.append(plants)
+    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(published, "turtle")
+
+    g = Graph()
+    g.parse(data=result, format="turtle")
+
+    animals_uri, plants_uri = URIRef(animals.uri), URIRef(plants.uri)
+    assert list(g.objects(animals_uri, SKOS.related)) == [plants_uri]
+    assert list(g.objects(plants_uri, SKOS.related)) == [animals_uri]
 
 
 # Class export tests
