@@ -19,7 +19,6 @@ interface TreePaneProps {
   onRefresh: () => Promise<void>;
   onCreate?: () => void;
   onAddChild?: (parentId: string) => void;
-  onExport?: () => void;
   onSchemeDeleted?: () => void;
 }
 
@@ -30,7 +29,6 @@ export function TreePane({
   onRefresh,
   onCreate,
   onAddChild,
-  onExport,
   onSchemeDeleted,
 }: TreePaneProps) {
   const [expandedSection, setExpandedSection] = useState<ExpandedSection>(null);
@@ -70,11 +68,6 @@ export function TreePane({
           >
             {expandedSection === "schemeDetails" ? "Hide Details" : "Show Details"}
           </Button>
-          {onExport && (
-            <Button variant="secondary" size="sm" onClick={onExport}>
-              Export
-            </Button>
-          )}
         </div>
       </div>
 

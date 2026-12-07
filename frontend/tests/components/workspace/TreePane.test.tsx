@@ -135,20 +135,6 @@ describe("TreePane", () => {
     expect(screen.getByTestId("tree-view")).toHaveAttribute("data-has-oncreate", "true");
   });
 
-  it("renders Export button when onExport provided", () => {
-    render(
-      <TreePane
-        schemeId="scheme-1"
-        onExpandAll={() => {}}
-        onCollapseAll={() => {}}
-        onRefresh={async () => {}}
-        onExport={() => {}}
-      />
-    );
-
-    expect(screen.getByText("Export")).toBeInTheDocument();
-  });
-
   it("renders collapsible History section in footer", () => {
     render(
       <TreePane

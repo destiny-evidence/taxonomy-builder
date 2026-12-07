@@ -5,8 +5,6 @@ import type {
   ConceptSchemeUpdate,
 } from "../types/models";
 
-export type ExportFormat = "ttl" | "xml" | "jsonld";
-
 // Import types
 
 export interface SchemePreview {
@@ -96,9 +94,6 @@ export const schemesApi = {
     api.put<ConceptScheme>(`/schemes/${id}/position`, { position }),
 
   delete: (id: string) => api.delete(`/schemes/${id}`),
-
-  exportScheme: (schemeId: string, format: ExportFormat) =>
-    api.getBlob(`/schemes/${schemeId}/export?format=${format}`),
 
   previewImport: (projectId: string, file: File): Promise<ImportPreview> =>
     importRequest<ImportPreview>(projectId, file, true),

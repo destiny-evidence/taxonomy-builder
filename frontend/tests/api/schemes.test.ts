@@ -14,40 +14,6 @@ vi.mock("../../src/state/auth", () => ({
 import { getToken } from "../../src/api/auth";
 import { clearAuth } from "../../src/state/auth";
 
-describe("schemesApi.exportScheme", () => {
-  const mockFetch = vi.fn();
-  const originalFetch = global.fetch;
-
-  beforeEach(() => {
-    global.fetch = mockFetch;
-    vi.mocked(getToken).mockResolvedValue("test-token");
-    vi.mocked(clearAuth).mockClear();
-  });
-
-  afterEach(() => {
-    global.fetch = originalFetch;
-    vi.clearAllMocks();
-  });
-
-  it("fetches with Authorization header and returns blob", async () => {
-    const mockBlob = new Blob(["turtle content"], { type: "text/turtle" });
-    mockFetch.mockResolvedValue({
-      ok: true,
-      blob: () => Promise.resolve(mockBlob),
-      headers: new Headers({ "Content-Disposition": 'attachment; filename="test.ttl"' }),
-    });
-
-    const result = await schemesApi.exportScheme("abc-123", "ttl");
-
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [url, options] = mockFetch.mock.calls[0];
-    expect(url).toBe("/api/schemes/abc-123/export?format=ttl");
-    expect(options.headers?.Authorization).toBe("Bearer test-token");
-    expect(result.blob).toBe(mockBlob);
-    expect(result.filename).toBe("test.ttl");
-  });
-});
-
 describe("schemesApi.setPosition", () => {
   const mockFetch = vi.fn();
   const originalFetch = global.fetch;

@@ -8,7 +8,6 @@ import { ClassDetail } from "../components/classes/ClassDetail";
 import { PropertyPane } from "../components/workspace/PropertyPane";
 import { ConceptForm } from "../components/concepts/ConceptForm";
 import { SchemeForm } from "../components/schemes/SchemeForm";
-import { ExportModal } from "../components/schemes/ExportModal";
 import { ImportModal } from "../components/schemes/ImportModal";
 import { PublishModal } from "../components/publishing/PublishModal";
 import { Modal } from "../components/common/Modal";
@@ -46,7 +45,6 @@ export function SchemeWorkspacePage({
   schemeId,
 }: SchemeWorkspacePageProps) {
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [isExportOpen, setIsExportOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isPublishOpen, setIsPublishOpen] = useState(false);
   const [publishInitialTab, setPublishInitialTab] = useState<"publish" | "versions">("publish");
@@ -360,7 +358,6 @@ export function SchemeWorkspacePage({
             onRefresh={handleRefresh}
             onCreate={handleCreate}
             onAddChild={handleAddChild}
-            onExport={() => setIsExportOpen(true)}
             onSchemeDeleted={handleSchemeDeleted}
           />
         ) : (
@@ -408,13 +405,6 @@ export function SchemeWorkspacePage({
           onCancel={handleFormClose}
         />
       </Modal>
-
-      <ExportModal
-        isOpen={isExportOpen}
-        schemeId={schemeId!}
-        schemeTitle={currentScheme.value?.title ?? ""}
-        onClose={() => setIsExportOpen(false)}
-      />
 
       <ImportModal
         isOpen={isImportOpen}

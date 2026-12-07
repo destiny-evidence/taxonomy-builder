@@ -1,6 +1,7 @@
 import { api } from "./client";
 import type { Project, ProjectCreate, ProjectUpdate } from "../types/models";
-import type { ExportFormat } from "./schemes";
+
+export type ExportFormat = "ttl" | "xml" | "jsonld";
 
 export const projectsApi = {
   list: () => api.get<Project[]>("/projects"),
