@@ -1,10 +1,10 @@
 """Tests for SKOS Export Service."""
 
-from datetime import datetime
+import json
 from uuid import uuid4
 
 import pytest
-from rdflib import Graph, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -145,464 +145,9 @@ def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
 
 
 @pytest.fixture
-async def published_version(
-    db_session: AsyncSession, project: Project, snapshot: SnapshotVocabulary
-) -> PublishedVersion:
+def published_version(snapshot: SnapshotVocabulary) -> PublishedVersion:
     """Create a published version with the default snapshot."""
-    published = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snapshot.model_dump(mode="json"),
-        published_at=datetime.now()
-    )
-    db_session.add(published)
-    await db_session.flush()
-    await db_session.refresh(published)
-    return published
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_basic(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test exporting a published version produces valid SKOS RDF."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    # Should contain the scheme
-    scheme_uri = next(g.subjects(RDF.type, SKOS.ConceptScheme))
-    assert str(scheme_uri) == "http://example.org/taxonomy"
-    assert str(g.value(scheme_uri, DCTERMS.title)) == "Test Taxonomy"
-
-    # Should contain both concepts
-    concepts = list(g.subjects(RDF.type, SKOS.Concept))
-    assert len(concepts) == 2
-
-    # Animals should be a top concept
-    top_concepts = list(g.objects(scheme_uri, SKOS.hasTopConcept))
-    assert len(top_concepts) == 1
-    assert "animals" in str(top_concepts[0])
-
-    # Mammals should have broader -> Animals
-    mammals_uri = next(u for u in concepts if "mammals" in str(u))
-    broader = g.value(mammals_uri, SKOS.broader)
-    assert "animals" in str(broader)
-
-    # Animals should have narrower -> Mammals
-    animals_uri = next(u for u in concepts if "animals" in str(u))
-    assert list(g.objects(animals_uri, SKOS.narrower)) == [mammals_uri]
-
-    # Alt labels stay on the concept that has them
-    alt_labels = {str(label) for label in g.objects(animals_uri, SKOS.altLabel)}
-    assert alt_labels == {"Fauna", "Beasts"}
-    assert list(g.objects(mammals_uri, SKOS.altLabel)) == []
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_notes_and_in_scheme(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that scheme and concept notes are exported and every concept is in its scheme."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    scheme_uri = next(g.subjects(RDF.type, SKOS.ConceptScheme))
-    assert str(g.value(scheme_uri, DCTERMS.description)) == "A test taxonomy"
-    assert str(g.value(scheme_uri, SKOS.scopeNote)) == "Use for test concepts only"
-
-    concepts = list(g.subjects(RDF.type, SKOS.Concept))
-    animals_uri = next(u for u in concepts if "animals" in str(u))
-    assert str(g.value(animals_uri, SKOS.definition)) == "Living organisms"
-    assert str(g.value(animals_uri, SKOS.scopeNote)) == "Use for general animal topics"
-    assert all(g.value(c, SKOS.inScheme) == scheme_uri for c in concepts)
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_xml(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that export_published_version serializes as RDF/XML."""
-    result = await export_service.export_published_version(published_version, "xml")
-
-    g = Graph()
-    g.parse(data=result, format="xml")
-    assert len(list(g.subjects(RDF.type, SKOS.Concept))) == 2
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_jsonld(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that export_published_version serializes as JSON-LD."""
-    import json
-
-    result = await export_service.export_published_version(published_version, "json-ld")
-
-    g = Graph()
-    g.parse(data=result, format="json-ld")
-    assert len(list(g.subjects(RDF.type, SKOS.Concept))) == 2
-
-    parsed = json.loads(result)
-    assert isinstance(parsed, (dict, list))
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_multiple_schemes(
-    db_session: AsyncSession,
-    export_service: SKOSExportService,
-    snapshot: SnapshotVocabulary,
-) -> None:
-    """Test exporting a published version with multiple concept schemes."""
-    additional_scheme = SnapshotScheme(
-        id=uuid4(),
-        title="Second Scheme",
-        uri="http://example.org/second",
-        concepts=[
-            SnapshotConcept(
-                id=uuid4(),
-                pref_label="Beta",
-                identifier="beta",
-                uri="http://example.org/second/beta",
-            ),
-        ],
-    )
-
-    snapshot.concept_schemes.append(additional_scheme)
-
-    published = PublishedVersion(
-        project_id=snapshot.project.id,
-        version="2.0",
-        title="v2.0",
-        snapshot=snapshot.model_dump(mode="json"),
-        published_at=datetime.now()
-    )
-    db_session.add(published)
-    await db_session.flush()
-    await db_session.refresh(published)
-
-    result = await export_service.export_published_version(published, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    # Should have two concept schemes
-    schemes = list(g.subjects(RDF.type, SKOS.ConceptScheme))
-    assert len(schemes) == 2
-
-    # Should have two concepts total
-    concepts = list(g.subjects(RDF.type, SKOS.Concept))
-    assert len(concepts) == 3
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_polyhierarchy(
-    export_service: SKOSExportService,
-    snapshot: SnapshotVocabulary,
-) -> None:
-    """Test that a concept with two broader concepts links to both and is not a top concept."""
-    scheme = snapshot.concept_schemes[0]
-    _, mammals = scheme.concepts
-    pets = SnapshotConcept(
-        id=uuid4(), pref_label="Pets", identifier="pets", uri=f"{scheme.uri}/pets"
-    )
-    dogs = SnapshotConcept(
-        id=uuid4(),
-        pref_label="Dogs",
-        identifier="dogs",
-        uri=f"{scheme.uri}/dogs",
-        broader_ids=[mammals.id, pets.id],
-    )
-    scheme.concepts += [pets, dogs]
-    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
-
-    result = await export_service.export_published_version(published, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    dogs_uri, pets_uri = URIRef(dogs.uri), URIRef(pets.uri)
-    assert set(g.objects(dogs_uri, SKOS.broader)) == {URIRef(mammals.uri), pets_uri}
-    assert (pets_uri, SKOS.narrower, dogs_uri) in g
-    assert dogs_uri not in set(g.objects(URIRef(scheme.uri), SKOS.hasTopConcept))
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_related(
-    export_service: SKOSExportService,
-    snapshot: SnapshotVocabulary,
-) -> None:
-    """Test that each related_ids entry is exported as skos:related."""
-    scheme = snapshot.concept_schemes[0]
-    animals, _ = scheme.concepts
-    plants = SnapshotConcept(
-        id=uuid4(),
-        pref_label="Plants",
-        identifier="plants",
-        uri=f"{scheme.uri}/plants",
-        related_ids=[animals.id],
-    )
-    animals.related_ids = [plants.id]
-    scheme.concepts.append(plants)
-    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
-
-    result = await export_service.export_published_version(published, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    animals_uri, plants_uri = URIRef(animals.uri), URIRef(plants.uri)
-    assert list(g.objects(animals_uri, SKOS.related)) == [plants_uri]
-    assert list(g.objects(plants_uri, SKOS.related)) == [animals_uri]
-
-
-# Class export tests
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_includes_classes(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that OWL classes from the snapshot are included in the export."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    # Should contain both classes
-    classes = list(g.subjects(RDF.type, OWL.Class))
-    assert len(classes) == 2
-
-    class_uris = {str(c) for c in classes}
-    assert "http://example.org/ontology/Study" in class_uris
-    assert "http://example.org/ontology/Outcome" in class_uris
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_class_metadata(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that class metadata (label, description, scope note) is exported."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    study_uri = next(
-        uri for uri in g.subjects(RDF.type, OWL.Class) if "Study" in str(uri)
-    )
-
-    # Should have label
-    assert str(g.value(study_uri, RDFS.label)) == "Study"
-
-    # Should have description
-    assert str(g.value(study_uri, DCTERMS.description)) == "A research study"
-
-    # Should have scope note
-    assert str(g.value(study_uri, SKOS.scopeNote)) == "Use for individual studies"
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_class_without_optional_fields(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that classes without description/scope_note export cleanly."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    outcome_uri = next(
-        uri for uri in g.subjects(RDF.type, OWL.Class) if "Outcome" in str(uri)
-    )
-
-    # Should have label
-    assert str(g.value(outcome_uri, RDFS.label)) == "Outcome"
-
-    # Should not have description or scope note
-    assert g.value(outcome_uri, DCTERMS.description) is None
-    assert g.value(outcome_uri, SKOS.scopeNote) is None
-
-
-@pytest.mark.asyncio
-async def test_export_class_superclass_uris(
-    export_service: SKOSExportService,
-    db_session: AsyncSession,
-    project: Project,
-) -> None:
-    """Test that rdfs:subClassOf triples are emitted for each superclass_uri."""
-    from datetime import datetime
-
-    from taxonomy_builder.models.published_version import PublishedVersion
-    from taxonomy_builder.schemas.snapshot import SnapshotProjectMetadata, SnapshotScheme
-
-    snap = SnapshotVocabulary.model_construct(
-        project=SnapshotProjectMetadata.model_construct(
-            id=project.id,
-            name="Test",
-            namespace="http://example.org/",
-        ),
-        concept_schemes=[
-            SnapshotScheme.model_construct(
-                id=uuid4(),
-                title="S",
-                uri="http://example.org/s",
-                concepts=[
-                    SnapshotConcept.model_construct(
-                        id=uuid4(),
-                        pref_label="C",
-                        identifier="c",
-                        uri="http://example.org/s/c",
-                        alt_labels=[],
-                        broader_ids=[],
-                        related_ids=[],
-                        concept_type_uris=[],
-                    )
-                ],
-            )
-        ],
-        properties=[],
-        classes=[
-            SnapshotClass(
-                id=uuid4(),
-                identifier="Finding",
-                label="Finding",
-                uri="http://example.org/Finding",
-            ),
-            SnapshotClass(
-                id=uuid4(),
-                identifier="QuantitativeFinding",
-                label="Quantitative Finding",
-                uri="http://example.org/QuantitativeFinding",
-                superclass_uris=["http://example.org/Finding"],
-            ),
-        ],
-    )
-    pv = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
-
-    result = await export_service.export_published_version(pv, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    from rdflib import URIRef
-
-    subclass_triples = list(
-        g.triples((URIRef("http://example.org/QuantitativeFinding"), RDFS.subClassOf, None))
-    )
-    assert len(subclass_triples) == 1
-    assert str(subclass_triples[0][2]) == "http://example.org/Finding"
-
-    # Finding has no superclasses, so no subClassOf triple
-    finding_subclass = list(
-        g.triples((URIRef("http://example.org/Finding"), RDFS.subClassOf, None))
-    )
-    assert len(finding_subclass) == 0
-
-
-# Property export tests
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_includes_properties(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that OWL properties from the snapshot are included in the export."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    # Should contain the object properties (studyType + primaryOutcome)
-    obj_props = list(g.subjects(RDF.type, OWL.ObjectProperty))
-    assert len(obj_props) == 2
-    obj_prop_strs = {str(p) for p in obj_props}
-    assert any("studyType" in s for s in obj_prop_strs)
-    assert any("primaryOutcome" in s for s in obj_prop_strs)
-
-    # Should contain the datatype property
-    dt_props = list(g.subjects(RDF.type, OWL.DatatypeProperty))
-    assert len(dt_props) == 1
-    assert "sampleSize" in str(dt_props[0])
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_object_property_metadata(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that object property metadata (label, description, domain, range) is exported."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    prop_uri = next(
-        uri for uri in g.subjects(RDF.type, OWL.ObjectProperty) if "studyType" in str(uri)
-    )
-
-    # Should have label
-    assert str(g.value(prop_uri, RDFS.label)) == "Study Type"
-
-    # Should have description
-    assert str(g.value(prop_uri, DCTERMS.description)) == "The type of study"
-
-    # Should have domain pointing to the class URI
-    assert str(g.value(prop_uri, RDFS.domain)) == "http://example.org/ontology/Study"
-
-    # Should have range pointing to the concept scheme
-    assert str(g.value(prop_uri, RDFS.range)) == "http://example.org/taxonomy"
-
-
-@pytest.mark.asyncio
-async def test_export_published_version_datatype_property(
-    export_service: SKOSExportService,
-    published_version: PublishedVersion,
-) -> None:
-    """Test that datatype properties are exported with correct type and range."""
-    result = await export_service.export_published_version(published_version, "turtle")
-
-    g = Graph()
-    g.parse(data=result, format="turtle")
-
-    prop_uri = next(
-        uri for uri in g.subjects(RDF.type, OWL.DatatypeProperty) if "sampleSize" in str(uri)
-    )
-
-    # Should have label
-    assert str(g.value(prop_uri, RDFS.label)) == "Sample Size"
-
-    # Should have domain pointing to the class URI
-    assert str(g.value(prop_uri, RDFS.domain)) == "http://example.org/ontology/Study"
-
-    # Should have range as XSD datatype
-    assert g.value(prop_uri, RDFS.range) == XSD.integer
-
-    # Should not have description (not set)
-    assert g.value(prop_uri, DCTERMS.description) is None
-
-
-# --- Multi-domain export tests (#110) ---
+    return PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
 
 
 def _make_published_snapshot(
@@ -643,14 +188,389 @@ def _make_published_snapshot(
 
 
 @pytest.mark.asyncio
+async def test_export_published_version_basic(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test exporting a published version produces valid SKOS RDF."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    # Should contain the scheme
+    scheme_uri = next(g.subjects(RDF.type, SKOS.ConceptScheme))
+    assert str(scheme_uri) == "http://example.org/taxonomy"
+    assert str(g.value(scheme_uri, DCTERMS.title)) == "Test Taxonomy"
+
+    # Should contain both concepts
+    concepts = list(g.subjects(RDF.type, SKOS.Concept))
+    assert len(concepts) == 2
+
+    # Animals should be a top concept
+    top_concepts = list(g.objects(scheme_uri, SKOS.hasTopConcept))
+    assert len(top_concepts) == 1
+    assert "animals" in str(top_concepts[0])
+
+    # Mammals should have broader -> Animals
+    mammals_uri = next(u for u in concepts if "mammals" in str(u))
+    broader = g.value(mammals_uri, SKOS.broader)
+    assert "animals" in str(broader)
+
+    # Animals should have narrower -> Mammals
+    animals_uri = next(u for u in concepts if "animals" in str(u))
+    assert list(g.objects(animals_uri, SKOS.narrower)) == [mammals_uri]
+
+    # Alt labels stay on the concept that has them
+    alt_labels = {str(label) for label in g.objects(animals_uri, SKOS.altLabel)}
+    assert alt_labels == {"Fauna", "Beasts"}
+    assert list(g.objects(mammals_uri, SKOS.altLabel)) == []
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_notes_and_in_scheme(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that scheme and concept notes are exported and every concept is in its scheme."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    scheme_uri = next(g.subjects(RDF.type, SKOS.ConceptScheme))
+    assert str(g.value(scheme_uri, DCTERMS.description)) == "A test taxonomy"
+    assert str(g.value(scheme_uri, SKOS.scopeNote)) == "Use for test concepts only"
+
+    concepts = list(g.subjects(RDF.type, SKOS.Concept))
+    animals_uri = next(u for u in concepts if "animals" in str(u))
+    assert str(g.value(animals_uri, SKOS.definition)) == "Living organisms"
+    assert str(g.value(animals_uri, SKOS.scopeNote)) == "Use for general animal topics"
+    assert all(g.value(c, SKOS.inScheme) == scheme_uri for c in concepts)
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_xml(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that export_published_version serializes as RDF/XML."""
+    result = await export_service.export_published_version(published_version, "xml")
+
+    g = Graph().parse(data=result, format="xml")
+    assert len(list(g.subjects(RDF.type, SKOS.Concept))) == 2
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_jsonld(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that export_published_version serializes as JSON-LD."""
+    result = await export_service.export_published_version(published_version, "json-ld")
+
+    g = Graph().parse(data=result, format="json-ld")
+    assert len(list(g.subjects(RDF.type, SKOS.Concept))) == 2
+
+    parsed = json.loads(result)
+    assert isinstance(parsed, (dict, list))
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_multiple_schemes(
+    export_service: SKOSExportService,
+    snapshot: SnapshotVocabulary,
+) -> None:
+    """Test exporting a published version with multiple concept schemes."""
+    additional_scheme = SnapshotScheme(
+        id=uuid4(),
+        title="Second Scheme",
+        uri="http://example.org/second",
+        concepts=[
+            SnapshotConcept(
+                id=uuid4(),
+                pref_label="Beta",
+                identifier="beta",
+                uri="http://example.org/second/beta",
+            ),
+        ],
+    )
+
+    snapshot.concept_schemes.append(additional_scheme)
+
+    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(published, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    # Should have two concept schemes
+    schemes = list(g.subjects(RDF.type, SKOS.ConceptScheme))
+    assert len(schemes) == 2
+
+    # Should have three concepts total
+    concepts = list(g.subjects(RDF.type, SKOS.Concept))
+    assert len(concepts) == 3
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_polyhierarchy(
+    export_service: SKOSExportService,
+    snapshot: SnapshotVocabulary,
+) -> None:
+    """Test that a concept with two broader concepts links to both and is not a top concept."""
+    scheme = snapshot.concept_schemes[0]
+    _, mammals = scheme.concepts
+    pets = SnapshotConcept(
+        id=uuid4(), pref_label="Pets", identifier="pets", uri=f"{scheme.uri}/pets"
+    )
+    dogs = SnapshotConcept(
+        id=uuid4(),
+        pref_label="Dogs",
+        identifier="dogs",
+        uri=f"{scheme.uri}/dogs",
+        broader_ids=[mammals.id, pets.id],
+    )
+    scheme.concepts += [pets, dogs]
+    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(published, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    dogs_uri, pets_uri = URIRef(dogs.uri), URIRef(pets.uri)
+    assert set(g.objects(dogs_uri, SKOS.broader)) == {URIRef(mammals.uri), pets_uri}
+    assert (pets_uri, SKOS.narrower, dogs_uri) in g
+    assert dogs_uri not in set(g.objects(URIRef(scheme.uri), SKOS.hasTopConcept))
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_related(
+    export_service: SKOSExportService,
+    snapshot: SnapshotVocabulary,
+) -> None:
+    """Test that each related_ids entry is exported as skos:related."""
+    scheme = snapshot.concept_schemes[0]
+    animals, _ = scheme.concepts
+    plants = SnapshotConcept(
+        id=uuid4(),
+        pref_label="Plants",
+        identifier="plants",
+        uri=f"{scheme.uri}/plants",
+        related_ids=[animals.id],
+    )
+    animals.related_ids = [plants.id]
+    scheme.concepts.append(plants)
+    published = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(published, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    animals_uri, plants_uri = URIRef(animals.uri), URIRef(plants.uri)
+    assert list(g.objects(animals_uri, SKOS.related)) == [plants_uri]
+    assert list(g.objects(plants_uri, SKOS.related)) == [animals_uri]
+
+
+# Class export tests
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_includes_classes(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that OWL classes from the snapshot are included in the export."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    # Should contain both classes
+    classes = list(g.subjects(RDF.type, OWL.Class))
+    assert len(classes) == 2
+
+    class_uris = {str(c) for c in classes}
+    assert "http://example.org/ontology/Study" in class_uris
+    assert "http://example.org/ontology/Outcome" in class_uris
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_class_metadata(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that class metadata (label, description, scope note) is exported."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    study_uri = next(
+        uri for uri in g.subjects(RDF.type, OWL.Class) if "Study" in str(uri)
+    )
+
+    # Should have label
+    assert str(g.value(study_uri, RDFS.label)) == "Study"
+
+    # Should have description
+    assert str(g.value(study_uri, DCTERMS.description)) == "A research study"
+
+    # Should have scope note
+    assert str(g.value(study_uri, SKOS.scopeNote)) == "Use for individual studies"
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_class_without_optional_fields(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that classes without description/scope_note export cleanly."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    outcome_uri = next(
+        uri for uri in g.subjects(RDF.type, OWL.Class) if "Outcome" in str(uri)
+    )
+
+    # Should have label
+    assert str(g.value(outcome_uri, RDFS.label)) == "Outcome"
+
+    # Should not have description or scope note
+    assert g.value(outcome_uri, DCTERMS.description) is None
+    assert g.value(outcome_uri, SKOS.scopeNote) is None
+
+
+@pytest.mark.asyncio
+async def test_export_class_superclass_uris(
+    export_service: SKOSExportService,
+    project: Project,
+) -> None:
+    """Test that rdfs:subClassOf triples are emitted for each superclass_uri."""
+    snap = _make_published_snapshot(
+        project,
+        [],
+        classes=[
+            SnapshotClass(
+                id=uuid4(),
+                identifier="Finding",
+                label="Finding",
+                uri="http://example.org/Finding",
+            ),
+            SnapshotClass(
+                id=uuid4(),
+                identifier="QuantitativeFinding",
+                label="Quantitative Finding",
+                uri="http://example.org/QuantitativeFinding",
+                superclass_uris=["http://example.org/Finding"],
+            ),
+        ],
+    )
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
+
+    result = await export_service.export_published_version(pv, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    subclass_triples = list(
+        g.triples((URIRef("http://example.org/QuantitativeFinding"), RDFS.subClassOf, None))
+    )
+    assert len(subclass_triples) == 1
+    assert str(subclass_triples[0][2]) == "http://example.org/Finding"
+
+    # Finding has no superclasses, so no subClassOf triple
+    finding_subclass = list(
+        g.triples((URIRef("http://example.org/Finding"), RDFS.subClassOf, None))
+    )
+    assert len(finding_subclass) == 0
+
+
+# Property export tests
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_includes_properties(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that OWL properties from the snapshot are included in the export."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    # Should contain the object properties (studyType + primaryOutcome)
+    obj_props = list(g.subjects(RDF.type, OWL.ObjectProperty))
+    assert len(obj_props) == 2
+    obj_prop_strs = {str(p) for p in obj_props}
+    assert any("studyType" in s for s in obj_prop_strs)
+    assert any("primaryOutcome" in s for s in obj_prop_strs)
+
+    # Should contain the datatype property
+    dt_props = list(g.subjects(RDF.type, OWL.DatatypeProperty))
+    assert len(dt_props) == 1
+    assert "sampleSize" in str(dt_props[0])
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_object_property_metadata(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that object property metadata (label, description, domain, range) is exported."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    prop_uri = next(
+        uri for uri in g.subjects(RDF.type, OWL.ObjectProperty) if "studyType" in str(uri)
+    )
+
+    # Should have label
+    assert str(g.value(prop_uri, RDFS.label)) == "Study Type"
+
+    # Should have description
+    assert str(g.value(prop_uri, DCTERMS.description)) == "The type of study"
+
+    # Should have domain pointing to the class URI
+    assert str(g.value(prop_uri, RDFS.domain)) == "http://example.org/ontology/Study"
+
+    # Should have range pointing to the concept scheme
+    assert str(g.value(prop_uri, RDFS.range)) == "http://example.org/taxonomy"
+
+
+@pytest.mark.asyncio
+async def test_export_published_version_datatype_property(
+    export_service: SKOSExportService,
+    published_version: PublishedVersion,
+) -> None:
+    """Test that datatype properties are exported with correct type and range."""
+    result = await export_service.export_published_version(published_version, "turtle")
+
+    g = Graph().parse(data=result, format="turtle")
+
+    prop_uri = next(
+        uri for uri in g.subjects(RDF.type, OWL.DatatypeProperty) if "sampleSize" in str(uri)
+    )
+
+    # Should have label
+    assert str(g.value(prop_uri, RDFS.label)) == "Sample Size"
+
+    # Should have domain pointing to the class URI
+    assert str(g.value(prop_uri, RDFS.domain)) == "http://example.org/ontology/Study"
+
+    # Should have range as XSD datatype
+    assert g.value(prop_uri, RDFS.range) == XSD.integer
+
+    # Should not have description (not set)
+    assert g.value(prop_uri, DCTERMS.description) is None
+
+
+# --- Multi-domain export tests (#110) ---
+
+
+@pytest.mark.asyncio
 async def test_export_single_domain_plain_triple(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """Single-domain property emits plain rdfs:domain <URI> triple."""
-    from rdflib import URIRef
-
     snap = _make_published_snapshot(project, [
         SnapshotProperty.model_construct(
             id=uuid4(),
@@ -663,17 +583,10 @@ async def test_export_single_domain_plain_triple(
             required=False,
         ),
     ])
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/title")
     domain = g.value(prop_uri, RDFS.domain)
@@ -684,13 +597,10 @@ async def test_export_single_domain_plain_triple(
 
 @pytest.mark.asyncio
 async def test_export_multi_domain_union(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """Multi-domain property emits owl:unionOf RDF Collection."""
-    from rdflib import BNode, URIRef
-
     snap = _make_published_snapshot(project, [
         SnapshotProperty.model_construct(
             id=uuid4(),
@@ -707,17 +617,10 @@ async def test_export_multi_domain_union(
             required=False,
         ),
     ])
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/supportingText")
     domain = g.value(prop_uri, RDFS.domain)
@@ -751,15 +654,12 @@ async def test_export_multi_domain_union(
     [("multiple", True), ("single", False)],
 )
 async def test_export_property_cardinality_emits_allow_multiple(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
     cardinality: str,
     expect_triple: bool,
 ) -> None:
     """Multiple-cardinality emits an allowMultiple triple; single emits none."""
-    from rdflib import Literal, URIRef
-
     snap = _make_published_snapshot(
         project,
         [
@@ -776,19 +676,10 @@ async def test_export_property_cardinality_emits_allow_multiple(
             ),
         ],
     )
-    pv = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/hasAppliedConcept")
     # Predicate is derived from the property's own namespace (here equal to the project namespace)
@@ -802,13 +693,10 @@ async def test_export_property_cardinality_emits_allow_multiple(
 
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_uses_property_namespace(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """allowMultiple lives in the property's own namespace, not the project's."""
-    from rdflib import Literal, URIRef
-
     snap = _make_published_snapshot(
         project,
         [
@@ -826,19 +714,10 @@ async def test_export_cardinality_predicate_uses_property_namespace(
         ],
         namespace="http://example.org/esea/",
     )
-    pv = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/evrepo/hasFinding")
     # Predicate is derived from the property's namespace (evrepo), not the project's (esea)
@@ -848,13 +727,10 @@ async def test_export_cardinality_predicate_uses_property_namespace(
 
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_external_hash_namespace(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """An external '#'-namespace property yields '<ns>#allowMultiple', not '<ns>#/allowMultiple'."""
-    from rdflib import Literal, URIRef
-
     snap = _make_published_snapshot(
         project,
         [
@@ -872,19 +748,10 @@ async def test_export_cardinality_predicate_external_hash_namespace(
         ],
         namespace="http://example.org/esea/",
     )
-    pv = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/external#studyDesign")
     assert (prop_uri, URIRef("http://example.org/external#allowMultiple"), Literal(True)) in g
@@ -897,13 +764,10 @@ async def test_export_cardinality_predicate_external_hash_namespace(
 
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_separatorless_uri(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """A property URI with no '/' or '#' falls back to '<uri>/allowMultiple'."""
-    from rdflib import Literal, URIRef
-
     snap = _make_published_snapshot(
         project,
         [
@@ -920,19 +784,10 @@ async def test_export_cardinality_predicate_separatorless_uri(
             ),
         ],
     )
-    pv = PublishedVersion(
-        project_id=project.id,
-        version="1.0",
-        title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("urn:studyDesign")
     assert (prop_uri, URIRef("urn:studyDesign/allowMultiple"), Literal(True)) in g
@@ -940,13 +795,10 @@ async def test_export_cardinality_predicate_separatorless_uri(
 
 @pytest.mark.asyncio
 async def test_export_range_class_emits_triple(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """Property with range_class emits rdfs:range and owl:ObjectProperty."""
-    from rdflib import URIRef
-
     snap = _make_published_snapshot(project, [
         SnapshotProperty.model_construct(
             id=uuid4(),
@@ -959,17 +811,10 @@ async def test_export_range_class_emits_triple(
             required=False,
         ),
     ])
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/primaryOutcome")
     # Should be typed as ObjectProperty
@@ -980,13 +825,10 @@ async def test_export_range_class_emits_triple(
 
 @pytest.mark.asyncio
 async def test_export_rdf_property_with_range(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """rdf:Property with rdfs:range exports as rdf:Property, not DatatypeProperty."""
-    from rdflib import URIRef
-
     snap = _make_published_snapshot(project, [
         SnapshotProperty.model_construct(
             id=uuid4(),
@@ -1000,17 +842,10 @@ async def test_export_rdf_property_with_range(
             required=False,
         ),
     ])
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     prop_uri = URIRef("http://example.org/supportingText")
     # Must be rdf:Property, NOT owl:DatatypeProperty
@@ -1025,13 +860,10 @@ async def test_export_rdf_property_with_range(
 
 @pytest.mark.asyncio
 async def test_export_restriction_blank_nodes(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
     project: Project,
 ) -> None:
     """Restrictions should produce rdfs:subClassOf blank node with owl:Restriction."""
-    from rdflib import BNode, URIRef
-
     snap = _make_published_snapshot(
         project,
         properties=[],
@@ -1058,17 +890,10 @@ async def test_export_restriction_blank_nodes(
             ),
         ],
     )
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    pv = PublishedVersion(snapshot=snap.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
     class_uri = URIRef("http://example.org/StringAnnotation")
     subclass_objects = list(g.objects(class_uri, RDFS.subClassOf))
@@ -1088,55 +913,17 @@ async def test_export_restriction_blank_nodes(
 
 @pytest.mark.asyncio
 async def test_export_concept_dual_typing(
-    db_session: AsyncSession,
     export_service: SKOSExportService,
-    project: Project,
+    snapshot: SnapshotVocabulary,
 ) -> None:
     """Concepts with concept_type_uris should get additional rdf:type triples."""
-    from rdflib import URIRef
-
-    concept_id = uuid4()
-    snap = SnapshotVocabulary.model_construct(
-        project=SnapshotProjectMetadata.model_construct(
-            id=project.id,
-            name="Test",
-            namespace="http://example.org/",
-        ),
-        concept_schemes=[
-            SnapshotScheme.model_construct(
-                id=uuid4(),
-                title="Education Levels",
-                uri="http://example.org/EducationLevelScheme",
-                concepts=[
-                    SnapshotConcept.model_construct(
-                        id=concept_id,
-                        pref_label="Primary",
-                        identifier="Primary",
-                        uri="http://example.org/Primary",
-                        alt_labels=[],
-                        broader_ids=[],
-                        related_ids=[],
-                        concept_type_uris=["http://example.org/EducationLevelConcept"],
-                    ),
-                ],
-            )
-        ],
-        properties=[],
-        classes=[],
-    )
-    pv = PublishedVersion(
-        project_id=project.id, version="1.0", title="v1.0",
-        snapshot=snap.model_dump(mode="json"),
-        published_at=datetime.now(),
-    )
-    db_session.add(pv)
-    await db_session.flush()
+    animals, _ = snapshot.concept_schemes[0].concepts
+    animals.concept_type_uris = ["http://example.org/ontology/AnimalConcept"]
+    pv = PublishedVersion(snapshot=snapshot.model_dump(mode="json"))
 
     result = await export_service.export_published_version(pv, "turtle")
-    g = Graph()
-    g.parse(data=result, format="turtle")
+    g = Graph().parse(data=result, format="turtle")
 
-    concept_uri = URIRef("http://example.org/Primary")
-    types = set(g.objects(concept_uri, RDF.type))
+    types = set(g.objects(URIRef(animals.uri), RDF.type))
     assert SKOS.Concept in types
-    assert URIRef("http://example.org/EducationLevelConcept") in types
+    assert URIRef("http://example.org/ontology/AnimalConcept") in types
