@@ -69,7 +69,7 @@ Project → Concept Scheme → Concept
 #### Import/Export
 
 - Import existing taxonomies from SKOS RDF files (RDF/XML, Turtle, JSON-LD)
-- Export schemes in SKOS RDF formats
+- Export published versions in SKOS RDF formats
 - Validate SKOS compliance on import/export
 
 #### Version History

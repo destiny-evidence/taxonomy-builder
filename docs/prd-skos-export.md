@@ -1,5 +1,7 @@
 # PRD: SKOS Export
 
+> Superseded by #119: single-scheme export was removed. Export a published version instead.
+
 ## Overview
 
 Enable users to export concept schemes as SKOS-compliant RDF files for integration with external systems and evidence platforms.

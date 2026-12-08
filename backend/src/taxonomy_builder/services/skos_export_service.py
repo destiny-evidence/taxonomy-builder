@@ -59,7 +59,7 @@ def _allow_multiple_predicate_for_property(property_uri: str) -> URIRef:
 
 
 class SKOSExportService:
-    """Service for exporting concept schemes as SKOS RDF."""
+    """Service for rendering published versions as SKOS/OWL RDF."""
 
     @staticmethod
     def _new_graph() -> Graph:

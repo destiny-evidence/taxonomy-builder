@@ -39,4 +39,3 @@ def feedback_svc(db_session: AsyncSession, test_user: User) -> FeedbackService:
 @pytest.fixture
 def history_svc(db_session: AsyncSession) -> HistoryService:
     return HistoryService(db_session)
-
