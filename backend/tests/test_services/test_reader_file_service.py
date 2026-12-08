@@ -552,7 +552,7 @@ class TestPublishReaderFiles:
             db_session, ps, ss,
             reader_file_service=ReaderFileService(blob_store, cdn_purger),
             blob_store=blob_store,
-            skos_export_service=SKOSExportService(db_session),
+            skos_export_service=SKOSExportService(),
         )
 
     async def _publish(self, service, project, version_str="1.0", pre_release=False):

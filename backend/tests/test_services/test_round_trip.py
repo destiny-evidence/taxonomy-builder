@@ -116,7 +116,7 @@ async def test_round_trip_restrictions_and_dual_typing(
     await db_session.flush()
 
     # 4. Export
-    export_service = SKOSExportService(db_session)
+    export_service = SKOSExportService()
     turtle_output = await export_service.export_published_version(pv, "turtle")
 
     g = Graph()
@@ -219,7 +219,7 @@ async def test_round_trip_preserves_multiple_cardinality(
     )
     db_session.add(pv)
     await db_session.flush()
-    export_service = SKOSExportService(db_session)
+    export_service = SKOSExportService()
     turtle_output = await export_service.export_published_version(pv, "turtle")
 
     # 3. Re-import the exported TTL into a fresh project B
@@ -298,7 +298,7 @@ async def test_round_trip_rangeless_external_property(
     )
     db_session.add(pv)
     await db_session.flush()
-    export_service = SKOSExportService(db_session)
+    export_service = SKOSExportService()
     turtle_output = await export_service.export_published_version(pv, "turtle")
     g = Graph()
     g.parse(data=turtle_output, format="turtle")
@@ -381,7 +381,7 @@ async def test_export_reimport_preserves_vocabulary(
     )
     db_session.add(pv)
     await db_session.flush()
-    turtle_output = await SKOSExportService(db_session).export_published_version(pv, "turtle")
+    turtle_output = await SKOSExportService().export_published_version(pv, "turtle")
 
     # 3. Re-import the exported TTL into a fresh project B and snapshot it
     project_b = Project(

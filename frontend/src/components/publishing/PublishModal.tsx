@@ -9,7 +9,7 @@ import {
 } from "../../api/publishing";
 import { FEEDBACK_URL } from "../../config";
 import { projectsApi } from "../../api/projects";
-import type { ExportFormat } from "../../api/schemes";
+import type { ExportFormat } from "../../api/projects";
 import { formatDate } from "../../utils/dates";
 import "./PublishModal.css";
 

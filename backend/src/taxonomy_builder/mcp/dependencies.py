@@ -14,7 +14,6 @@ from taxonomy_builder.services.concept_service import ConceptService
 from taxonomy_builder.services.feedback_service import FeedbackService
 from taxonomy_builder.services.history_service import HistoryService
 from taxonomy_builder.services.project_service import ProjectService
-from taxonomy_builder.services.skos_export_service import SKOSExportService
 
 # Set by the stdio CLI at startup. HTTP tools resolve the user per-request.
 _stdio_user: User | None = None
@@ -81,9 +80,3 @@ def get_history_service(
     session: AsyncSession = Depends(get_db_session),
 ) -> HistoryService:
     return HistoryService(session)
-
-
-def get_export_service(
-    session: AsyncSession = Depends(get_db_session),
-) -> SKOSExportService:
-    return SKOSExportService(session)

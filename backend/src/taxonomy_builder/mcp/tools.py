@@ -11,7 +11,6 @@ from mcp.types import TextContent
 from taxonomy_builder.config import settings
 from taxonomy_builder.mcp.dependencies import (
     get_concept_service,
-    get_export_service,
     get_feedback_service,
     get_history_service,
     get_project_service,
@@ -41,7 +40,6 @@ from taxonomy_builder.services.feedback_service import (
 )
 from taxonomy_builder.services.history_service import HistoryService
 from taxonomy_builder.services.project_service import ProjectService
-from taxonomy_builder.services.skos_export_service import SKOSExportService
 
 # When auth is enabled, apply the manager role check to all tools.
 _auth = require_manager if settings.mcp_auth else None
@@ -760,21 +758,6 @@ async def delete_scheme(
     project_id = scheme.project_id
     await svc.delete_scheme(UUID(scheme_id))
     return f"Deleted scheme '{title}' ({scheme_id}) from project {project_id}."
-
-
-@mcp.tool(auth=_auth)
-async def export_scheme(
-    scheme_id: str,
-    format: str = "ttl",
-    svc: SKOSExportService = Depends(get_export_service),
-) -> str:
-    """Export a concept scheme as SKOS RDF.
-
-    Args:
-        scheme_id: UUID of the concept scheme
-        format: Output format — "ttl" (Turtle), "xml" (RDF/XML), or "jsonld" (JSON-LD)
-    """
-    return await svc.export_scheme(UUID(scheme_id), format)
 
 
 @mcp.tool(auth=_auth)
