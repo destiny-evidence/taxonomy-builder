@@ -6,10 +6,7 @@ from uuid import uuid4
 import pytest
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import DCTERMS, OWL, RDF, RDFS, SKOS, XSD
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from taxonomy_builder.models.concept_scheme import ConceptScheme
-from taxonomy_builder.models.project import Project
 from taxonomy_builder.models.published_version import PublishedVersion
 from taxonomy_builder.schemas.snapshot import (
     SnapshotClass,
@@ -24,22 +21,6 @@ from taxonomy_builder.services.skos_export_service import SKOSExportService
 
 
 @pytest.fixture
-async def scheme(db_session: AsyncSession, project: Project) -> ConceptScheme:
-    """Create a concept scheme for testing."""
-    scheme = ConceptScheme(
-        project_id=project.id,
-        title="Test Taxonomy",
-        description="A test taxonomy",
-        scope_note="Use for test concepts only",
-        uri="http://example.org/taxonomy",
-    )
-    db_session.add(scheme)
-    await db_session.flush()
-    await db_session.refresh(scheme)
-    return scheme
-
-
-@pytest.fixture
 def export_service() -> SKOSExportService:
     """Create export service instance."""
     return SKOSExportService()
@@ -49,31 +30,32 @@ def export_service() -> SKOSExportService:
 
 
 @pytest.fixture
-def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
-    """Build a SnapshotVocabulary from existing DB fixtures for test use."""
+def snapshot() -> SnapshotVocabulary:
+    """Build a small vocabulary snapshot for the export tests."""
+    scheme_id = uuid4()
+    scheme_uri = "http://example.org/taxonomy"
     animal_id = uuid4()
     mammal_id = uuid4()
 
     return SnapshotVocabulary(
         project=SnapshotProjectMetadata(
-            id=project.id,
-            name=project.name,
-            description=project.description,
+            id=uuid4(),
+            name="Test Project",
             namespace="http://example.org/namespace"
         ),
         concept_schemes=[
             SnapshotScheme(
-                id=scheme.id,
-                title=scheme.title,
-                description=scheme.description,
-                scope_note=scheme.scope_note,
-                uri=scheme.uri,
+                id=scheme_id,
+                title="Test Taxonomy",
+                description="A test taxonomy",
+                scope_note="Use for test concepts only",
+                uri=scheme_uri,
                 concepts=[
                     SnapshotConcept(
                         id=animal_id,
                         pref_label="Animals",
                         identifier="animals",
-                        uri=f"{scheme.uri}/animals",
+                        uri=f"{scheme_uri}/animals",
                         definition="Living organisms",
                         scope_note="Use for general animal topics",
                         alt_labels=["Fauna", "Beasts"],
@@ -82,7 +64,7 @@ def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
                         id=mammal_id,
                         pref_label="Mammals",
                         identifier="mammals",
-                        uri=f"{scheme.uri}/mammals",
+                        uri=f"{scheme_uri}/mammals",
                         broader_ids=[animal_id],
                     ),
                 ],
@@ -97,8 +79,8 @@ def snapshot(project: Project, scheme: ConceptScheme) -> SnapshotVocabulary:
                 description="The type of study",
                 domain_class_uris=["http://example.org/ontology/Study"],
                 property_type="object",
-                range_scheme_id=scheme.id,
-                range_scheme_uri=scheme.uri,
+                range_scheme_id=scheme_id,
+                range_scheme_uri=scheme_uri,
                 cardinality="single",
                 required=True,
             ),
@@ -151,7 +133,6 @@ def published_version(snapshot: SnapshotVocabulary) -> PublishedVersion:
 
 
 def _make_published_snapshot(
-    project: Project,
     properties: list[SnapshotProperty],
     classes: list[SnapshotClass] | None = None,
     namespace: str = "http://example.org/",
@@ -159,7 +140,7 @@ def _make_published_snapshot(
     """Helper: build a minimal SnapshotVocabulary with given properties."""
     return SnapshotVocabulary.model_construct(
         project=SnapshotProjectMetadata.model_construct(
-            id=project.id,
+            id=uuid4(),
             name="Test",
             namespace=namespace,
         ),
@@ -441,11 +422,9 @@ async def test_export_published_version_class_without_optional_fields(
 @pytest.mark.asyncio
 async def test_export_class_superclass_uris(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """Test that rdfs:subClassOf triples are emitted for each superclass_uri."""
     snap = _make_published_snapshot(
-        project,
         [],
         classes=[
             SnapshotClass(
@@ -568,10 +547,9 @@ async def test_export_published_version_datatype_property(
 @pytest.mark.asyncio
 async def test_export_single_domain_plain_triple(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """Single-domain property emits plain rdfs:domain <URI> triple."""
-    snap = _make_published_snapshot(project, [
+    snap = _make_published_snapshot([
         SnapshotProperty.model_construct(
             id=uuid4(),
             identifier="title",
@@ -598,10 +576,9 @@ async def test_export_single_domain_plain_triple(
 @pytest.mark.asyncio
 async def test_export_multi_domain_union(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """Multi-domain property emits owl:unionOf RDF Collection."""
-    snap = _make_published_snapshot(project, [
+    snap = _make_published_snapshot([
         SnapshotProperty.model_construct(
             id=uuid4(),
             identifier="supportingText",
@@ -655,13 +632,11 @@ async def test_export_multi_domain_union(
 )
 async def test_export_property_cardinality_emits_allow_multiple(
     export_service: SKOSExportService,
-    project: Project,
     cardinality: str,
     expect_triple: bool,
 ) -> None:
     """Multiple-cardinality emits an allowMultiple triple; single emits none."""
     snap = _make_published_snapshot(
-        project,
         [
             SnapshotProperty.model_construct(
                 id=uuid4(),
@@ -694,11 +669,9 @@ async def test_export_property_cardinality_emits_allow_multiple(
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_uses_property_namespace(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """allowMultiple lives in the property's own namespace, not the project's."""
     snap = _make_published_snapshot(
-        project,
         [
             SnapshotProperty.model_construct(
                 id=uuid4(),
@@ -728,11 +701,9 @@ async def test_export_cardinality_predicate_uses_property_namespace(
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_external_hash_namespace(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """An external '#'-namespace property yields '<ns>#allowMultiple', not '<ns>#/allowMultiple'."""
     snap = _make_published_snapshot(
-        project,
         [
             SnapshotProperty.model_construct(
                 id=uuid4(),
@@ -765,11 +736,9 @@ async def test_export_cardinality_predicate_external_hash_namespace(
 @pytest.mark.asyncio
 async def test_export_cardinality_predicate_separatorless_uri(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """A property URI with no '/' or '#' falls back to '<uri>/allowMultiple'."""
     snap = _make_published_snapshot(
-        project,
         [
             SnapshotProperty.model_construct(
                 id=uuid4(),
@@ -796,10 +765,9 @@ async def test_export_cardinality_predicate_separatorless_uri(
 @pytest.mark.asyncio
 async def test_export_range_class_emits_triple(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """Property with range_class emits rdfs:range and owl:ObjectProperty."""
-    snap = _make_published_snapshot(project, [
+    snap = _make_published_snapshot([
         SnapshotProperty.model_construct(
             id=uuid4(),
             identifier="primaryOutcome",
@@ -826,10 +794,9 @@ async def test_export_range_class_emits_triple(
 @pytest.mark.asyncio
 async def test_export_rdf_property_with_range(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """rdf:Property with rdfs:range exports as rdf:Property, not DatatypeProperty."""
-    snap = _make_published_snapshot(project, [
+    snap = _make_published_snapshot([
         SnapshotProperty.model_construct(
             id=uuid4(),
             identifier="supportingText",
@@ -861,11 +828,9 @@ async def test_export_rdf_property_with_range(
 @pytest.mark.asyncio
 async def test_export_restriction_blank_nodes(
     export_service: SKOSExportService,
-    project: Project,
 ) -> None:
     """Restrictions should produce rdfs:subClassOf blank node with owl:Restriction."""
     snap = _make_published_snapshot(
-        project,
         properties=[],
         classes=[
             SnapshotClass.model_construct(
