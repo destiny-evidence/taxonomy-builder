@@ -106,6 +106,15 @@ resource "azurerm_role_assignment" "db_migrator_acr_access" {
   }
 }
 
+module "db_migrator_stale_plan_guard" {
+  source  = "app.terraform.io/destiny-evidence/container-app/azure//modules/stale-plan-guard"
+  version = "2.1.0-beta"
+
+  resource_type       = "container_app_job"
+  resource_group_name = azurerm_resource_group.this.name
+  names               = [local.db_migrator_name]
+}
+
 # Database migrator Container App Job
 resource "azurerm_container_app_job" "db_migrator" {
   name                         = local.db_migrator_name
@@ -186,4 +195,6 @@ resource "azurerm_container_app_job" "db_migrator" {
       workload_profile_name,
     ]
   }
+
+  depends_on = [module.db_migrator_stale_plan_guard]
 }
