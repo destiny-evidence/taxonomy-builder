@@ -48,6 +48,10 @@
   color: var(--color-text);
 }
 
+.concept-detail__value--multiline {
+  white-space: pre-wrap;
+}
+
 .concept-detail__value a {
   color: var(--color-primary);
   text-decoration: none;

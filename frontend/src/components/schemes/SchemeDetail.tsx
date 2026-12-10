@@ -229,14 +229,14 @@ export function SchemeDetail({ scheme, onRefresh, onDeleted }: SchemeDetailProps
             {scheme.description && (
               <div class="scheme-detail__field">
                 <label class="scheme-detail__label">Description</label>
-                <div class="scheme-detail__value">{scheme.description}</div>
+                <div class="scheme-detail__value scheme-detail__value--multiline">{scheme.description}</div>
               </div>
             )}
 
             {scheme.scope_note && (
               <div class="scheme-detail__field">
                 <label class="scheme-detail__label">Scope Note</label>
-                <div class="scheme-detail__value">{scheme.scope_note}</div>
+                <div class="scheme-detail__value scheme-detail__value--multiline">{scheme.scope_note}</div>
               </div>
             )}
 

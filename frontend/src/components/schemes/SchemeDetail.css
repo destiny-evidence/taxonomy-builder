@@ -46,6 +46,10 @@
   word-break: break-word;
 }
 
+.scheme-detail__value--multiline {
+  white-space: pre-wrap;
+}
+
 .scheme-detail__meta {
   display: flex;
   align-items: center;
