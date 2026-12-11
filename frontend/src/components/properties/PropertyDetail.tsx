@@ -503,7 +503,7 @@ export function PropertyDetail(props: PropertyDetailProps) {
             {property.description && (
               <div class="workspace-detail__field">
                 <label class="workspace-detail__label">Description</label>
-                <div class="workspace-detail__value">{property.description}</div>
+                <div class="workspace-detail__value workspace-detail__value--multiline">{property.description}</div>
               </div>
             )}
 

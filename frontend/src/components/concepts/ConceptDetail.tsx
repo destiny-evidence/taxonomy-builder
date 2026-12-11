@@ -192,14 +192,14 @@ export function ConceptDetail({ concept, onDelete, onRefresh }: ConceptDetailPro
             {concept.definition && (
               <div class="concept-detail__field">
                 <label class="concept-detail__label">Definition</label>
-                <p class="concept-detail__value">{concept.definition}</p>
+                <p class="concept-detail__value concept-detail__value--multiline">{concept.definition}</p>
               </div>
             )}
 
             {concept.scope_note && (
               <div class="concept-detail__field">
                 <label class="concept-detail__label">Scope Note</label>
-                <p class="concept-detail__value">{concept.scope_note}</p>
+                <p class="concept-detail__value concept-detail__value--multiline">{concept.scope_note}</p>
               </div>
             )}
 

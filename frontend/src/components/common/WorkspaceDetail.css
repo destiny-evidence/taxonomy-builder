@@ -49,6 +49,10 @@
   color: var(--color-text);
 }
 
+.workspace-detail__value--multiline {
+  white-space: pre-wrap;
+}
+
 .workspace-detail__value--mono {
   font-family: var(--font-mono);
   font-size: 0.8125rem;

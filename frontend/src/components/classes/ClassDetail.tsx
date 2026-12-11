@@ -289,7 +289,7 @@ export function ClassDetail(props: ClassDetailProps) {
             {ontologyClass.description && (
               <div class="workspace-detail__field">
                 <label class="workspace-detail__label">Description</label>
-                <div class="workspace-detail__value">
+                <div class="workspace-detail__value workspace-detail__value--multiline">
                   {ontologyClass.description}
                 </div>
               </div>
@@ -298,7 +298,7 @@ export function ClassDetail(props: ClassDetailProps) {
             {ontologyClass.scope_note && (
               <div class="workspace-detail__field">
                 <label class="workspace-detail__label">Scope Note</label>
-                <div class="workspace-detail__value">
+                <div class="workspace-detail__value workspace-detail__value--multiline">
                   {ontologyClass.scope_note}
                 </div>
               </div>
