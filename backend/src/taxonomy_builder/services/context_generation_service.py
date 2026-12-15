@@ -1,7 +1,7 @@
 """JSON-LD @context generation service."""
 
 import logging
-from uuid import UUID
+from operator import attrgetter
 
 from taxonomy_builder.config import settings
 from taxonomy_builder.schemas.snapshot import SnapshotVocabulary
@@ -45,95 +45,70 @@ class ContextGenerationService:
             if prefix:
                 context[prefix] = namespace
 
-        # 3. Class term mappings
-        # Reserve prefix names so class/property local names can't overwrite them.
+        # Reserve prefix names so local names can't overwrite them.
         used_terms: dict[str, str] = {prefix: prefix for prefix in prefixes}
 
-        def precedence(term) -> tuple[int, UUID]:
-            # Oldest wins within a tier so a later import can't take an existing unprefixed term.
-            if term.uri.startswith(project_namespace):
-                tier = 0
-            elif term.uri.startswith(settings.evrepo_namespace):
-                tier = 1
-            else:
-                tier = 2
-            return tier, term.id
+        def claim_unprefixed_term(local_name: str, uri: str) -> bool:
+            if not uri.startswith((project_namespace, settings.evrepo_namespace)):
+                return False
+            if used_terms.setdefault(local_name, uri) == uri:
+                return True
+            logger.warning(
+                "Context term collision: %s not given unprefixed term %r", uri, local_name
+            )
+            return False
 
-        for snapshot_class in sorted(snapshot.classes, key=precedence):
+        # 3. Class term mappings, oldest (UUIDv7) first so it keeps a shared local name
+        for snapshot_class in sorted(snapshot.classes, key=attrgetter("id")):
             local_name = uri_local_name(snapshot_class.uri)
             if not local_name:
                 continue
             compact = self._compact_uri(snapshot_class.uri, namespace_to_prefix)
-            if local_name in used_terms:
+            if claim_unprefixed_term(local_name, snapshot_class.uri):
+                context[local_name] = compact
+            else:
                 # Not by full URI: a full-URI key whose value is a CURIE sends
                 # rdflib's JSON-LD parser into infinite recursion.
-                logger.warning(
-                    "Context term collision: class %s not given unprefixed term %r",
-                    snapshot_class.uri,
-                    local_name,
-                )
                 context[compact] = compact
-            else:
-                used_terms[local_name] = snapshot_class.uri
-                context[local_name] = compact
 
         # 4. Property term mappings
-        for prop in sorted(snapshot.properties, key=precedence):
+        for prop in sorted(snapshot.properties, key=attrgetter("id")):
             local_name = uri_local_name(prop.uri)
             if not local_name:
                 continue
 
-            in_project_namespace = snapshot.project.in_namespace(prop.uri)
-            entry: dict[str, str] = {}
+            compact = self._compact_uri(prop.uri, namespace_to_prefix)
+            annotations: dict[str, str] = {}
 
-            # @id — only needed for properties outside the project namespace
-            if not in_project_namespace:
-                entry["@id"] = self._compact_uri(prop.uri, namespace_to_prefix)
-
-            # @type
             if prop.property_type == "object" or (
                 prop.range_scheme_id is not None or prop.range_class is not None
             ):
-                entry["@type"] = "@id"
+                annotations["@type"] = "@id"
             elif prop.range_datatype:
-                entry["@type"] = prop.range_datatype
+                annotations["@type"] = prop.range_datatype
 
-            # @container
             if prop.cardinality == "multiple":
-                entry["@container"] = "@set"
+                annotations["@container"] = "@set"
 
-            owns_unprefixed_term = used_terms.setdefault(local_name, prop.uri) == prop.uri
+            curie_entry = {"@id": compact, **annotations} if annotations else compact
 
-            if not entry:
-                # In project namespace with no annotations — resolved via @vocab
-                continue
-
-            # Simplify: if only @id, emit as string instead of object
-            value = entry["@id"] if set(entry) == {"@id"} else entry
-            if owns_unprefixed_term:
-                context[local_name] = value
+            if not claim_unprefixed_term(local_name, prop.uri):
+                context[compact] = curie_entry
+            elif snapshot.project.in_namespace(prop.uri):
+                # @vocab supplies the @id.
+                if annotations:
+                    context[local_name] = annotations
             else:
-                logger.warning(
-                    "Context term collision: property %s not given unprefixed term %r",
-                    prop.uri,
-                    local_name,
-                )
-
-            # A CURIE key only picks up @type/@container from its own entry.
-            compact = entry.get("@id")
-            if compact and compact != prop.uri and value is entry:
-                context[compact] = entry
-            elif not owns_unprefixed_term:
-                context[prop.uri] = value
+                context[local_name] = curie_entry
+                if annotations:
+                    # A CURIE key only picks up @type/@container from its own entry.
+                    context[compact] = curie_entry
 
         # 5. Named individual aliases (e.g., CodingStatus values)
         for individual in snapshot.named_individuals:
             local_name = uri_local_name(individual.uri)
-            if not local_name or local_name in used_terms:
-                continue
-            compact = self._compact_uri(individual.uri, namespace_to_prefix)
-            used_terms[local_name] = individual.uri
-            context[local_name] = compact
+            if local_name and claim_unprefixed_term(local_name, individual.uri):
+                context[local_name] = self._compact_uri(individual.uri, namespace_to_prefix)
 
         return {"@context": context}
 

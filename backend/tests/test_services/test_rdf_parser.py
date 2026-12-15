@@ -235,6 +235,29 @@ def test_rdf_property_found_by_find_properties():
     assert "http://example.org/normalProp" in prop_map
 
 
+def test_find_properties_sorted_by_uri():
+    """Import order decides which same-named property is older, so it must be stable."""
+    ttl = b"""
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix ex: <http://example.org/> .
+@prefix ev: <https://vocab.evidence-repository.org/> .
+
+ev:name a owl:DatatypeProperty .
+ex:name a owl:DatatypeProperty .
+ex:h a owl:ObjectProperty .
+ex:g a owl:DatatypeProperty .
+ev:f a owl:ObjectProperty .
+ex:e a owl:ObjectProperty .
+ev:d a owl:DatatypeProperty .
+ex:c a rdf:Property .
+ev:b a rdf:Property .
+"""
+    uris = [str(uri) for uri, _ in find_properties(_graph(ttl))]
+
+    assert uris == sorted(uris)
+
+
 # --- Unsupported OWL feature detection (severity: info) ---
 
 

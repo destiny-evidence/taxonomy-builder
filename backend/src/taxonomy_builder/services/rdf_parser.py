@@ -559,7 +559,7 @@ def detect_superclass_cycles(classes_metadata: list[dict]) -> list[tuple[str, st
 def find_properties(g: Graph) -> list[tuple[URIRef, str]]:
     """Find owl:ObjectProperty, owl:DatatypeProperty, and rdf:Property instances.
 
-    Returns list of (uri, property_type) tuples, deduplicated by URI.
+    Returns list of (uri, property_type) tuples, deduplicated by URI and sorted.
     If a property is typed as both ObjectProperty and DatatypeProperty,
     the type is resolved from rdfs:range: XSD range -> datatype,
     otherwise -> object.  rdf:Property instances get type "rdf".
@@ -601,7 +601,7 @@ def find_properties(g: Graph) -> list[tuple[URIRef, str]]:
     for uri in rdf_props - owl_uris:
         properties.append((uri, "rdf"))
 
-    return properties
+    return sorted(properties)
 
 
 def _resolve_union_all(g: Graph, bnode: BNode) -> list[str]:
