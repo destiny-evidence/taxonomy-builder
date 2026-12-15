@@ -3,11 +3,12 @@
 import json
 from uuid import UUID
 
+import pytest
 from rdflib import Graph, Literal, URIRef
 from rdflib.namespace import RDF, XSD
 
 from taxonomy_builder.config import settings
-from taxonomy_builder.schemas.snapshot import SnapshotVocabulary
+from taxonomy_builder.schemas.snapshot import SnapshotNamedIndividual, SnapshotVocabulary
 from taxonomy_builder.services.context_generation_service import ContextGenerationService
 
 PROJECT_ID = UUID("01965a00-0000-7000-8000-000000000000")
@@ -119,7 +120,7 @@ class TestClassTerms:
         ctx = ContextGenerationService().generate(snapshot)["@context"]
         assert ctx["EducationLevelCodingAnnotation"] == "esea:EducationLevelCodingAnnotation"
 
-    def test_external_class_without_prefix_uses_full_uri(self):
+    def test_external_class_without_prefix_keyed_by_full_uri(self):
         snapshot = _make_snapshot(
             namespace_prefixes={"esea": PROJECT_NS},
             classes=[
@@ -132,7 +133,8 @@ class TestClassTerms:
             ],
         )
         ctx = ContextGenerationService().generate(snapshot)["@context"]
-        assert ctx["Investigation"] == "https://unknown.org/Investigation"
+        assert "Investigation" not in ctx
+        assert ctx["https://unknown.org/Investigation"] == "https://unknown.org/Investigation"
 
 
 class TestPropertyTerms:
@@ -292,13 +294,18 @@ class TestRangelessExternalDatatypeProperty:
             ],
         )
 
-    def test_has_id_and_no_type(self):
+    def test_keyed_by_curie_only(self):
         ctx = ContextGenerationService().generate(self._snapshot())["@context"]
-        assert ctx["lat"] == "geo:lat"
+        assert "lat" not in ctx
+        assert ctx["geo:lat"] == "geo:lat"
 
     def test_json_number_parses_as_double(self):
         ctx = ContextGenerationService().generate(self._snapshot())
-        payload = {"@context": ctx["@context"], "@id": "https://example.org/place/1", "lat": 24.5}
+        payload = {
+            "@context": ctx["@context"],
+            "@id": "https://example.org/place/1",
+            "geo:lat": 24.5,
+        }
         g = Graph().parse(data=json.dumps(payload), format="json-ld")
         values = list(g.objects(URIRef("https://example.org/place/1"), URIRef(f"{GEO_NS}lat")))
         assert len(values) == 1
@@ -307,17 +314,24 @@ class TestRangelessExternalDatatypeProperty:
 
 
 class TestCollisions:
-    def test_class_collision_project_ns_wins(self):
+    @pytest.mark.parametrize(
+        ("project_id", "evrepo_id", "winner", "loser"),
+        [
+            (CLASS_ID, EXT_CLASS_ID, "esea:Outcome", "evrepo:Outcome"),
+            (EXT_CLASS_ID, CLASS_ID, "evrepo:Outcome", "esea:Outcome"),
+        ],
+    )
+    def test_class_collision_oldest_class_wins(self, project_id, evrepo_id, winner, loser):
         snapshot = _make_snapshot(
             classes=[
                 {
-                    "id": str(CLASS_ID),
+                    "id": str(project_id),
                     "identifier": "Outcome",
                     "label": "Outcome (ESEA)",
                     "uri": f"{PROJECT_NS}Outcome",
                 },
                 {
-                    "id": str(EXT_CLASS_ID),
+                    "id": str(evrepo_id),
                     "identifier": "Outcome",
                     "label": "Outcome (Core)",
                     "uri": f"{EXTERNAL_NS}Outcome",
@@ -325,9 +339,44 @@ class TestCollisions:
             ]
         )
         ctx = ContextGenerationService().generate(snapshot)["@context"]
-        assert ctx["Outcome"] == "esea:Outcome"
-        assert ctx["evrepo:Outcome"] == "evrepo:Outcome"
+        assert ctx["Outcome"] == winner
+        assert ctx[loser] == loser
         assert f"{EXTERNAL_NS}Outcome" not in ctx
+
+
+class TestOtherExternalTermsPrefixed:
+    def test_external_property_has_no_unprefixed_term(self):
+        snapshot = _make_snapshot(
+            namespace_prefixes=SHARED_PREFIXES,
+            properties=[_string_prop(1, f"{GN_NS}name")],
+        )
+        ctx = ContextGenerationService().generate(snapshot)["@context"]
+        assert "name" not in ctx
+        assert ctx["gn:name"] == {"@id": "gn:name", "@type": "xsd:string"}
+
+    def test_external_class_has_no_unprefixed_term(self):
+        snapshot = _make_snapshot(
+            namespace_prefixes=SHARED_PREFIXES,
+            classes=[
+                {
+                    "id": str(EXT_CLASS_ID),
+                    "identifier": "Concept",
+                    "label": "Concept",
+                    "uri": "http://www.w3.org/2004/02/skos/core#Concept",
+                }
+            ],
+        )
+        ctx = ContextGenerationService().generate(snapshot)["@context"]
+        assert "Concept" not in ctx
+        assert ctx["skos:Concept"] == "skos:Concept"
+
+    def test_external_named_individual_has_no_unprefixed_term(self):
+        snapshot = _make_snapshot(namespace_prefixes=SHARED_PREFIXES)
+        snapshot.named_individuals = [
+            SnapshotNamedIndividual(uri=f"{GN_NS}A", label="Administrative boundary"),
+        ]
+        ctx = ContextGenerationService().generate(snapshot)["@context"]
+        assert "A" not in ctx
 
 
 class TestLongestMatchPrefix:
@@ -386,8 +435,6 @@ class TestNamedIndividuals:
     """Named individuals should appear as simple URI aliases in the context."""
 
     def test_named_individuals_emitted(self):
-        from taxonomy_builder.schemas.snapshot import SnapshotNamedIndividual
-
         snapshot = _make_snapshot()
         snapshot.named_individuals = [
             SnapshotNamedIndividual(uri=f"{EXTERNAL_NS}coded", label="Coded"),
@@ -401,8 +448,6 @@ class TestNamedIndividuals:
 
     def test_named_individual_no_collision_with_class(self):
         """If a named individual's local name collides with a class, skip it."""
-        from taxonomy_builder.schemas.snapshot import SnapshotNamedIndividual
-
         snapshot = _make_snapshot(
             classes=[
                 {
@@ -555,17 +600,14 @@ def _string_prop(prop_id: int, uri: str, property_type: str = "datatype") -> dic
     }
 
 
+def _context(props: list[dict], namespace: str) -> dict:
+    return ContextGenerationService().generate(
+        _make_snapshot(properties=props, namespace=namespace, namespace_prefixes=SHARED_PREFIXES)
+    )["@context"]
+
+
 def _context_both_orders(props: list[dict], namespace: str) -> list[dict]:
-    return [
-        ContextGenerationService().generate(
-            _make_snapshot(
-                properties=ordering,
-                namespace=namespace,
-                namespace_prefixes=SHARED_PREFIXES,
-            )
-        )["@context"]
-        for ordering in (props, list(reversed(props)))
-    ]
+    return [_context(ordering, namespace) for ordering in (props, props[::-1])]
 
 
 class TestSharedLocalNames:
@@ -579,8 +621,7 @@ class TestSharedLocalNames:
         assert first["name"] == {"@type": "xsd:string"}
         assert first["gn:name"] == {"@id": "gn:name", "@type": "xsd:string"}
 
-    def test_priority_namespace_beats_other_external(self):
-        # gn:name is older, but evrepo outranks other external vocabularies.
+    def test_evrepo_term_takes_unprefixed_term_over_other_external(self):
         props = [_string_prop(1, f"{GN_NS}name"), _string_prop(2, f"{EXTERNAL_NS}name")]
         first, second = _context_both_orders(props, namespace=DESTINY_NS)
 
@@ -589,25 +630,59 @@ class TestSharedLocalNames:
         assert first["evrepo:name"] == {"@id": "evrepo:name", "@type": "xsd:string"}
         assert first["gn:name"] == {"@id": "gn:name", "@type": "xsd:string"}
 
-    def test_oldest_external_term_wins_tie(self):
+    def test_other_external_terms_never_take_unprefixed_term(self):
         props = [_string_prop(1, f"{DCT_NS}title"), _string_prop(2, f"{GN_NS}title")]
         first, second = _context_both_orders(props, namespace=DESTINY_NS)
 
         assert first == second
-        assert first["title"] == {"@id": "dct:title", "@type": "xsd:string"}
+        assert "title" not in first
+        assert first["dct:title"] == {"@id": "dct:title", "@type": "xsd:string"}
         assert first["gn:title"] == {"@id": "gn:title", "@type": "xsd:string"}
+
+    def test_newer_project_term_does_not_rebind_evrepo_term(self):
+        props = [_string_prop(1, f"{EXTERNAL_NS}name"), _string_prop(2, f"{DESTINY_NS}name")]
+        first, second = _context_both_orders(props, namespace=DESTINY_NS)
+
+        assert first == second
+        assert first["name"] == {"@id": "evrepo:name", "@type": "xsd:string"}
+        assert first["dsny:name"] == {"@id": "dsny:name", "@type": "xsd:string"}
+
+        doc = {"@context": first, "@id": "http://example.org/x", "name": "a", "dsny:name": "b"}
+        g = Graph().parse(data=json.dumps(doc), format="json-ld")
+        assert set(g.predicate_objects(URIRef("http://example.org/x"))) == {
+            (URIRef(f"{EXTERNAL_NS}name"), Literal("a", datatype=XSD.string)),
+            (URIRef(f"{DESTINY_NS}name"), Literal("b", datatype=XSD.string)),
+        }
+
+    def test_older_project_term_keeps_unprefixed_term(self):
+        props = [_string_prop(1, f"{DESTINY_NS}name"), _string_prop(2, f"{EXTERNAL_NS}name")]
+        first, second = _context_both_orders(props, namespace=DESTINY_NS)
+
+        assert first == second
+        assert first["name"] == {"@type": "xsd:string"}
+        assert first["evrepo:name"] == {"@id": "evrepo:name", "@type": "xsd:string"}
+
+    def test_adding_terms_never_rebinds_unprefixed_term(self):
+        gn = _string_prop(1, f"{GN_NS}name")
+        evrepo = _string_prop(2, f"{EXTERNAL_NS}name")
+        dsny = _string_prop(3, f"{DESTINY_NS}name")
+        evrepo_name = {"@id": "evrepo:name", "@type": "xsd:string"}
+
+        assert "name" not in _context([gn], DESTINY_NS)
+        assert _context([gn, evrepo], DESTINY_NS)["name"] == evrepo_name
+        assert _context([gn, evrepo, dsny], DESTINY_NS)["name"] == evrepo_name
 
     def test_untyped_project_term_still_reserves_unprefixed_term(self):
         """A project term resolved via @vocab must not be shadowed by an external one."""
         props = [
             _string_prop(1, f"{DESTINY_NS}label", property_type="rdf"),
-            _string_prop(2, f"{GN_NS}label"),
+            _string_prop(2, f"{EXTERNAL_NS}label"),
         ]
         first, second = _context_both_orders(props, namespace=DESTINY_NS)
 
         assert first == second
         assert "label" not in first
-        assert first["gn:label"] == {"@id": "gn:label", "@type": "xsd:string"}
+        assert first["evrepo:label"] == {"@id": "evrepo:label", "@type": "xsd:string"}
 
     def test_payload_expands_through_generated_context(self):
         props = [_string_prop(1, f"{EXTERNAL_NS}name"), _string_prop(2, f"{GN_NS}name")]
