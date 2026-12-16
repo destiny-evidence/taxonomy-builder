@@ -108,11 +108,18 @@ resource "azurerm_role_assignment" "db_migrator_acr_access" {
 
 module "db_migrator_stale_plan_guard" {
   source  = "app.terraform.io/destiny-evidence/container-app/azure//modules/stale-plan-guard"
-  version = "2.1.0-beta.1"
+  version = "2.1.0-beta.2"
 
   resource_type       = "container_app_job"
   resource_group_name = azurerm_resource_group.this.name
   names               = [local.db_migrator_name]
+  wait_for = [
+    azurerm_resource_group.this,
+    azurerm_postgresql_flexible_server.this.fqdn,
+    azurerm_postgresql_flexible_server_database.taxonomy.name,
+    module.container_app_api.container_app_env_id,
+    azurerm_user_assigned_identity.db_migrator.id,
+  ]
 }
 
 # Database migrator Container App Job
