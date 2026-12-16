@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.0"
+  required_version = ">= 1.10"
 
   cloud {
     organization = "destiny-evidence"
@@ -19,6 +19,11 @@ terraform {
     azuread = {
       source  = "hashicorp/azuread"
       version = "~> 3.1"
+    }
+
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.9"
     }
 
     random = {
@@ -43,6 +48,9 @@ provider "azurerm" {
 }
 
 provider "azuread" {
+}
+
+provider "azapi" {
 }
 
 provider "github" {
