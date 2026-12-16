@@ -108,7 +108,7 @@ resource "azurerm_role_assignment" "db_migrator_acr_access" {
 
 module "db_migrator_stale_plan_guard" {
   source  = "app.terraform.io/destiny-evidence/container-app/azure//modules/stale-plan-guard"
-  version = "2.1.0-beta"
+  version = "2.1.0-beta.1"
 
   resource_type       = "container_app_job"
   resource_group_name = azurerm_resource_group.this.name
